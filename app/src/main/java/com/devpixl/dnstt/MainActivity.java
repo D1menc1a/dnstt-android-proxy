@@ -30,6 +30,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ImageView;
+import android.widget.Spinner;
+import android.widget.AdapterView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
@@ -56,6 +58,9 @@ public class MainActivity extends AppCompatActivity {
     private ImageButton btnStart;
     private TextView statusView;
     private TextInputEditText domainInput, keyInput, dnsInput;
+    private Spinner modeSpinner;
+    private String currentMode = "doh";
+    private TextInputLayout dnsLayout;
     private DrawerLayout drawerLayout;
     private ListView configListView;
     private ArrayAdapter<String> configAdapter;
@@ -72,12 +77,14 @@ public class MainActivity extends AppCompatActivity {
         String domain;
         String key;
         String dns;
+        String mode;
 
-        Config(String name, String domain, String key, String dns) {
+        Config(String name, String domain, String key, String dns, String mode) {
             this.name = name;
             this.domain = domain;
             this.key = key;
             this.dns = dns;
+            this.mode = (mode != null && !mode.isEmpty()) ? mode : "doh";
         }
     }
 
@@ -160,9 +167,62 @@ public class MainActivity extends AppCompatActivity {
         TextInputLayout keyLayout = createInputLayout("Paste Public Key Here");
         keyInput = (TextInputEditText) keyLayout.getEditText();
 
-        TextInputLayout dnsLayout = createInputLayout("UDP DNS (e.g. 8.8.8.8:53)");
+        // Transport mode selector
+        TextView modeLabel = new TextView(this);
+        modeLabel.setText("Transport Mode");
+        modeLabel.setPadding(4, 0, 0, 8);
+        inputsContainer.addView(modeLabel);
+
+        modeSpinner = new Spinner(this);
+        String[] modes = {"DoH (recommended)", "UDP", "DoT"};
+        ArrayAdapter<String> modeAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, modes);
+        modeSpinner.setAdapter(modeAdapter);
+        modeSpinner.setSelection(0);
+
+        LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spinnerParams.setMargins(0, 0, 0, 30);
+        modeSpinner.setLayoutParams(spinnerParams);
+        inputsContainer.addView(modeSpinner);
+
+        dnsLayout = createInputLayout("DoH URL (e.g. https://cloudflare-dns.com/dns-query)");
         dnsInput = (TextInputEditText) dnsLayout.getEditText();
-        dnsInput.setText("8.8.8.8:53");
+        dnsInput.setText("https://cloudflare-dns.com/dns-query");
+
+        modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                switch (position) {
+                    case 0:
+                        currentMode = "doh";
+                        dnsLayout.setHint("DoH URL (e.g. https://cloudflare-dns.com/dns-query)");
+                        if (dnsInput.getText().toString().equals("8.8.8.8:53") ||
+                            dnsInput.getText().toString().equals("1.1.1.1:853")) {
+                            dnsInput.setText("https://cloudflare-dns.com/dns-query");
+                        }
+                        break;
+                    case 1:
+                        currentMode = "udp";
+                        dnsLayout.setHint("UDP DNS (e.g. 8.8.8.8:53)");
+                        if (dnsInput.getText().toString().startsWith("https://")) {
+                            dnsInput.setText("8.8.8.8:53");
+                        }
+                        break;
+                    case 2:
+                        currentMode = "dot";
+                        dnsLayout.setHint("DoT address (e.g. 1.1.1.1:853)");
+                        if (dnsInput.getText().toString().startsWith("https://") ||
+                            dnsInput.getText().toString().equals("8.8.8.8:53")) {
+                            dnsInput.setText("1.1.1.1:853");
+                        }
+                        break;
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         inputsContainer.addView(domainLayout);
         inputsContainer.addView(keyLayout);
@@ -320,6 +380,7 @@ public class MainActivity extends AppCompatActivity {
         serviceIntent.putExtra("domain", domainInput.getText().toString());
         serviceIntent.putExtra("key", keyInput.getText().toString());
         serviceIntent.putExtra("dns", dnsInput.getText().toString());
+        serviceIntent.putExtra("mode", currentMode);
 
         isTestingPhase = true;
         logBatchCount = 0;
@@ -472,7 +533,7 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Save", (dialog, which) -> {
                     String name = nameInput.getText().toString();
                     if (!name.isEmpty()) {
-                        saveConfig(new Config(name, domainInput.getText().toString(), keyInput.getText().toString(), dnsInput.getText().toString()));
+                        saveConfig(new Config(name, domainInput.getText().toString(), keyInput.getText().toString(), dnsInput.getText().toString(), currentMode));
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -502,6 +563,13 @@ public class MainActivity extends AppCompatActivity {
         domainInput.setText(c.domain);
         keyInput.setText(c.key);
         dnsInput.setText(c.dns);
+        currentMode = c.mode;
+        switch (c.mode) {
+            case "doh": modeSpinner.setSelection(0); break;
+            case "udp": modeSpinner.setSelection(1); break;
+            case "dot": modeSpinner.setSelection(2); break;
+            default: modeSpinner.setSelection(0); break;
+        }
     }
 
     private void updateDrawerList() {
@@ -521,6 +589,7 @@ public class MainActivity extends AppCompatActivity {
                 obj.put("domain", c.domain);
                 obj.put("key", c.key);
                 obj.put("dns", c.dns);
+                obj.put("mode", c.mode);
                 arr.put(obj);
             }
             SharedPreferences prefs = getSharedPreferences("dnstt_prefs", MODE_PRIVATE);
@@ -538,8 +607,9 @@ public class MainActivity extends AppCompatActivity {
             JSONArray arr = new JSONArray(jsonStr);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
-                String dns = obj.has("dns") ? obj.getString("dns") : "8.8.8.8:53";
-                configList.add(new Config(obj.getString("name"), obj.getString("domain"), obj.getString("key"), dns));
+                String dns = obj.has("dns") ? obj.getString("dns") : "https://cloudflare-dns.com/dns-query";
+                String mode = obj.has("mode") ? obj.getString("mode") : "doh";
+                configList.add(new Config(obj.getString("name"), obj.getString("domain"), obj.getString("key"), dns, mode));
             }
             updateDrawerList();
         } catch (Exception e) {
@@ -553,6 +623,7 @@ public class MainActivity extends AppCompatActivity {
             obj.put("domain", domainInput.getText().toString());
             obj.put("key", keyInput.getText().toString());
             obj.put("dns", dnsInput.getText().toString());
+            obj.put("mode", currentMode);
             String json = obj.toString();
             copyToClipboard(json);
         } catch (Exception e) {
@@ -567,6 +638,7 @@ public class MainActivity extends AppCompatActivity {
             obj.put("domain", c.domain);
             obj.put("key", c.key);
             obj.put("dns", c.dns);
+            obj.put("mode", c.mode);
             String json = obj.toString();
             copyToClipboard(json);
         } catch (Exception e) {
@@ -589,17 +661,25 @@ public class MainActivity extends AppCompatActivity {
                 JSONObject obj = new JSONObject(json);
                 String domain = obj.getString("domain");
                 String key = obj.getString("key");
-                String dns = obj.has("dns") ? obj.getString("dns") : "8.8.8.8:53";
+                String dns = obj.has("dns") ? obj.getString("dns") : "https://cloudflare-dns.com/dns-query";
+                String mode = obj.has("mode") ? obj.getString("mode") : "doh";
                 domainInput.setText(domain);
                 keyInput.setText(key);
                 dnsInput.setText(dns);
+                currentMode = mode;
+                switch (mode) {
+                    case "doh": modeSpinner.setSelection(0); break;
+                    case "udp": modeSpinner.setSelection(1); break;
+                    case "dot": modeSpinner.setSelection(2); break;
+                    default: modeSpinner.setSelection(0); break;
+                }
                 String name;
                 if (obj.has("name") && !obj.getString("name").trim().isEmpty()) {
                     name = obj.getString("name");
                 } else {
                     name = "Imported Config " + (configList.size() + 1);
                 }
-                saveConfig(new Config(name, domain, key, dns));
+                saveConfig(new Config(name, domain, key, dns, mode));
             } else {
                 Toast.makeText(this, "Clipboard empty", Toast.LENGTH_SHORT).show();
             }

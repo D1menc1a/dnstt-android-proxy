@@ -49,7 +49,8 @@ public class DnsttVpnService extends VpnService {
     // Config
     private String proxyHost = "127.0.0.1";
     private int proxyPort = 1080;
-    private String transportDns = "8.8.8.8";
+    private String transportDns = "https://cloudflare-dns.com/dns-query";
+    private String transportMode = "doh";
     private String internalDns = "8.8.8.8";
 
     // State
@@ -76,9 +77,13 @@ public class DnsttVpnService extends VpnService {
         String domain = intent.getStringExtra("domain");
         String pubKey = intent.getStringExtra("key");
         String dns = intent.getStringExtra("dns");
+        String mode = intent.getStringExtra("mode");
 
         if (dns != null && !dns.isEmpty()) {
             this.transportDns = dns;
+        }
+        if (mode != null && !mode.isEmpty()) {
+            this.transportMode = mode;
         }
 
         startVpn(domain, pubKey);
@@ -200,15 +205,32 @@ public class DnsttVpnService extends VpnService {
         // System usually handles permissions for nativeLibraryDir, but we set it just in case
         binary.setExecutable(true);
 
-        String[] cmd = {
-            binaryPath,
-            "-udp", dnsAddr,
-            "-pubkey-file", keyFile.getAbsolutePath(),
-            domain,
-            proxyHost + ":" + proxyPort
-        };
+        java.util.List<String> cmdList = new java.util.ArrayList<>();
+        cmdList.add(binaryPath);
 
-        sendLog("Executing binary with DNS: " + dnsAddr);
+        switch (transportMode) {
+            case "doh":
+                cmdList.add("-doh");
+                cmdList.add(dnsAddr);
+                break;
+            case "dot":
+                cmdList.add("-dot");
+                cmdList.add(dnsAddr);
+                break;
+            default:
+                cmdList.add("-udp");
+                cmdList.add(dnsAddr);
+                break;
+        }
+
+        cmdList.add("-pubkey-file");
+        cmdList.add(keyFile.getAbsolutePath());
+        cmdList.add(domain);
+        cmdList.add(proxyHost + ":" + proxyPort);
+
+        String[] cmd = cmdList.toArray(new String[0]);
+
+        sendLog("Executing binary [" + transportMode + "] with DNS: " + dnsAddr);
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         proxyProcess = pb.start();
